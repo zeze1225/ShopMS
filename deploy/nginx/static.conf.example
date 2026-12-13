@@ -1,0 +1,51 @@
+# ============================================================
+# 【可选方案】静态页面由 Nginx 直接返回，接口仍转发给 Spring Boot
+#
+# 与默认的「全部反向代理」相比：
+#   优点：HTML/CSS/JS 不经过 Java 进程，静态资源吞吐更高
+#   代价：前端文件需要单独挂载到 Nginx，部署时多一份文件来源
+#
+# 使用方式：把本文件的 server { } 块替换掉 deploy/nginx/nginx.conf
+# 中 http { } 里的 server 块，并在 docker-compose.yml 的 nginx 服务
+# 增加挂载：
+#   volumes:
+#     - ./src/main/resources/static:/usr/share/nginx/html:ro
+# ============================================================
+
+server {
+    listen       80;
+    server_name  localhost;
+
+    root  /usr/share/nginx/html;
+    index login.html;
+
+    # 根路径直接跳到登录页，与原项目访问习惯保持一致
+    location = / {
+        return 302 /login.html;
+    }
+
+    # 接口：所有后端路径前缀都转发给 Spring Boot
+    location ~ ^/(user|product|category|brand|cart|order|address|collect|comment)(/|$) {
+        proxy_pass         http://shopping_cart_backend;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   Connection        "";
+        proxy_read_timeout 60s;
+    }
+
+    # 静态资源：Nginx 本地文件 + 浏览器缓存
+    location ~* \.(?:css|js|mjs|png|jpe?g|gif|ico|svg|webp|woff2?|ttf|eot)$ {
+        try_files $uri =404;
+        expires   7d;
+        access_log off;
+    }
+
+    # 其余请求（*.html 等）按静态文件返回，找不到直接 404，
+    # 避免把不存在的页面误当成接口打到后端
+    location / {
+        try_files $uri =404;
+    }
+}
